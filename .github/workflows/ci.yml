@@ -44,3 +44,8 @@ jobs:
       # Dockerfileのマルチステージビルドが最後まで完了することを確認する。
       - name: Build Docker image
         run: docker build --tag server-monitoring-dashboard:ci .
+
+      - name: CI失敗の練習（一時的）
+        run: |
+          echo "学習用に意図的に失敗させています"
+          exit 1
