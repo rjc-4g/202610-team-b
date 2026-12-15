@@ -54,6 +54,14 @@ test("初回取得と5秒間隔の更新で値・接続状態・日時を表示�
   assert.equal(ui.timeouts.size, 0);
 });
 
+test("CPUが100%を超えても実測値を表示し、メーターは100%で止める", async () => {
+  const ui = createDashboard(async () => ok(175.5, 50));
+  await settle();
+  assert.equal(ui.elements["#cpu"].textContent, "175.5%");
+  assert.equal(ui.elements["#cpu-meter"].value, 100);
+  assert.equal(ui.elements["#cpu-meter"].attributes["aria-valuetext"], "175.5%");
+});
+
 test("通信失敗時は前回の値と日時を保持し、次回成功するとエラーを解除する", async () => {
   let connected = true;
   const ui = createDashboard(async () => { if (!connected) throw new TypeError("Network error"); return ok(); });
@@ -74,10 +82,11 @@ test("通信失敗時は前回の値と日時を保持し、次回成功する�
 });
 
 test("初回のHTTPエラーは未取得として表示し、成功値に見せない", async () => {
-  const ui = createDashboard(async () => ({ ok: false, status: 503 }));
+  const ui = createDashboard(async () => ({ ok: false, status: 503, json: async () => ({ error: "memory.maxが無制限です" }) }));
   await settle();
   assert.equal(ui.elements["#status"].textContent, "接続エラー");
   assert.match(ui.elements["#error"].textContent, /まだ取得できていません/);
+  assert.match(ui.elements["#error"].textContent, /memory.maxが無制限です/);
   assert.equal(ui.elements["#updated"].dateTime, undefined);
   assert.equal(ui.timeouts.size, 0);
 });

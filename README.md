@@ -1,8 +1,7 @@
 # サーバー監視ダッシュボード
 
 Rust + Axum + HTML/JavaScript + Docker Composeで開発するサーバー監視ダッシュボードです。
-まずはダミー値でCPU・メモリ使用率を表示するMVPを完成させ、コンテナの実測値取得は追加チャレンジとします。
-現在はAxumによるヘルスチェック・ダミー監視APIと、CPU・メモリ使用率を5秒ごとに更新する監視画面を実装しています。
+CPU・メモリの値はcgroup v2から読み取る、このアプリを動かしているコンテナ自身の実測値です。ホストPC全体の使用率ではありません。
 Docker Composeでビルド・起動できます。Composeで利用する場合、ホストへのRust・Node.jsのインストールは不要です。
 
 ## 開発環境
@@ -45,6 +44,10 @@ docker compose up --build
 
 初回は固定済みRust環境・依存の取得とリリースビルドに時間がかかります。起動ログが出たら、ブラウザで`http://localhost:8080`を開きます。画面とAPIをホストの`127.0.0.1:8080`だけに公開します。
 
+Composeには`memory.max`を有限にするため`512MiB`のメモリ上限を設定しています。これは学習・動作確認用の余裕を持った仮設定で、計測に基づく本番向け推奨値ではありません。用途に合わせて変更してください。CPUは1コアを100%とする基準のため、複数コアを使うと100%を超える場合があります。
+
+CPUは累積値の差分から計算するため、起動直後の最初の取得は測定中としてHTTP 503になります。次の自動更新（5秒後）から表示されます。cgroup v2が使えない、必要なファイルを読めない、または`memory.max`が`max`（無制限）の場合も、計算できない理由とHTTP 503を返します。
+
 バックグラウンドで起動する場合は、代わりに以下を実行します。
 
 ```sh
@@ -75,7 +78,9 @@ cargo run --locked
 コンテナ内からのポート公開にも対応するため、アプリは`0.0.0.0:8080`（全IPv4インターフェース）で待ち受けます。
 ポート8080が使用中の場合は、使用しているプロセスを確認し、必要に応じて停止してから起動してください。
 
-画面にはCPU使用率42.5%、メモリ使用率61.2%、接続状態、最終更新日時を表示します。初回はすぐに取得し、その後は5秒ごとに更新します。値は固定のため、更新の確認には最終更新日時を見てください。
+この方法ではプロセスが見えるcgroup v2を使います。macOSやWindowsのホストで直接起動した場合、コンテナのcgroup v2を読めないため、画面のメトリクス取得はHTTP 503になります。コンテナの実測値を確認する場合はDocker Composeを使ってください。
+
+画面はCPU・メモリ使用率、接続状態、最終更新日時を表示し、5秒ごとに更新します。CPU使用率は1 CPUコアを100%とするため、複数コアを使用中は100%を超えることがあります。進捗バーは100%で止めますが、数値表示には実測値を表示します。
 
 通信失敗・4秒のタイムアウト・不正なAPI応答ではエラーを表示します。取得済みの値と日時は前回のものとして残し、5秒ごとに再接続します。初回から失敗した場合は値を「—」、日時を「未取得」と表示します。
 
@@ -88,12 +93,12 @@ curl --fail-with-body -i http://localhost:8080/api/health
 curl --fail-with-body -i http://localhost:8080/api/metrics
 ```
 
-| メソッド・パス | 応答（HTTP 200、Content-Type: application/json） |
+| メソッド・パス | 応答 |
 | --- | --- |
-| `GET /api/health` | `{"status":"ok"}` |
-| `GET /api/metrics` | `{"cpu_percent":42.5,"memory_percent":61.2}` |
+| `GET /api/health` | HTTP 200、`{"status":"ok"}` |
+| `GET /api/metrics` | cgroup v2から取得できた場合はHTTP 200、`{"cpu_percent":125.0,"memory_percent":38.2}`のようなJSON |
 
-監視値は固定のダミー値であり、実際のCPU・メモリ使用率は取得しません。画面とAPIの未定義パスは404、公開パスへのPOSTは405を返します。
+`/api/metrics`はcgroup v2を読めない、CPU初回測定中、`memory.max`が無制限など、実測値を計算できない場合はHTTP 503と`{"error":"..."}`を返します。画面とAPIの未定義パスは404、公開パスへのPOSTは405を返します。
 
 テストと静的解析は次のコマンドで実行します。
 
@@ -103,7 +108,7 @@ cargo fmt --check
 cargo clippy --locked -- -D warnings
 ```
 
-`cargo test`は一時的なローカルHTTPサーバーを使い、両APIのJSON・Content-Type・200応答、画面と静的資産の配信、404・405応答を検証します（6件）。ポートはOSが自動割り当てするため、起動済みのアプリとも併用できます。
+`cargo test`はcgroup値の解析・計算・例外、メトリクスAPI、ヘルスチェック、画面と静的資産の配信、404・405応答を検証します。HTTPテストはOSが自動割り当てするポートを使用するため、起動済みアプリとも併用できます。
 
 Node.jsが導入済みの場合は、画面処理の単体テストも実行できます（追加パッケージ不要、Node.js v24.6.0で検証）。Node.jsはアプリの起動には不要です。
 
@@ -112,12 +117,12 @@ node --check static/app.js
 node --test tests/dashboard.test.cjs
 ```
 
-初回取得・5秒間隔の更新、通信失敗と復帰、HTTPエラー、不正な応答、タイムアウトと重複通信防止、0%と100%の表示を検証します（6件）。DOM・通信・タイマーを代替した単体テストのため、レイアウトはブラウザで別途確認します。
+初回取得・5秒間隔の更新、通信失敗と復帰、HTTPエラー、不正な応答、タイムアウトと重複通信防止、CPUが100%を超える場合を検証します。DOM・通信・タイマーを代替した単体テストのため、レイアウトはブラウザで別途確認します。
 
 画面の手動確認は、サーバー起動後に以下を実施してください。
 
-1. `http://localhost:8080`でCPU・メモリ値、接続済み、ダミーデータの表示を確認する。
-2. 5秒以上待ち、最終更新日時が変わることを確認する。
+1. `http://localhost:8080`でコンテナ実測値、接続済み、コンテナ監視の説明を確認する。
+2. 起動直後の測定中表示から、5秒後に実測値へ切り替わることを確認する。
 3. ページを開いたままサーバーを停止し、接続エラーと前回値である旨の表示を確認する。
 4. サーバーを再起動し、再読み込みなしで接続済みに戻ることを確認する。
 5. ブラウザ幅を狭め、カードが縦に並び、横にはみ出さないことを確認する。
@@ -134,7 +139,7 @@ node --test tests/dashboard.test.cjs
 ホスト側にRustをインストールせずCargoで実行・テストする場合は、Dockerエンジンを起動し、プロジェクトのルートフォルダ（Cargo.tomlがあるフォルダ）に移動して、PowerShellで以下を実行してください。Composeと同じ8080番を使うため、同時起動はできません。
 
 ```powershell
-docker run --rm --name monitoring-api --publish 127.0.0.1:8080:8080 --mount "type=bind,source=$($PWD.Path),target=/app,readonly" --workdir /app --env CARGO_TARGET_DIR=/tmp/target rust@sha256:7e9eb23ac694dda816c76933ab63b2703e6becbf3b10da90970124656788d47b cargo run --locked
+docker run --rm --name monitoring-api --publish 127.0.0.1:8080:8080 --memory 512m --mount "type=bind,source=$($PWD.Path),target=/app,readonly" --workdir /app --env CARGO_TARGET_DIR=/tmp/target rust@sha256:7e9eb23ac694dda816c76933ab63b2703e6becbf3b10da90970124656788d47b cargo run --locked
 ```
 
 ブラウザで`http://localhost:8080`を開くと画面を確認でき、別のターミナルから上記の`curl.exe`でAPIも確認できます。終了するには別のターミナルで`docker stop monitoring-api`を実行します。

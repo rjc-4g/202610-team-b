@@ -1,7 +1,15 @@
+mod cgroup;
 mod constants;
 
-use axum::{Json, Router, http::header, response::Html, routing::get};
+use axum::{
+    Json, Router,
+    extract::State,
+    http::{StatusCode, header},
+    response::Html,
+    routing::get,
+};
 use serde::Serialize;
+use std::sync::Arc;
 use tokio::net::TcpListener;
 
 // ヘルスチェックの応答データ。SerializeはJSONに変換するための処理を自動生成する。
@@ -11,25 +19,25 @@ struct Health {
     status: &'static str,
 }
 
-// CPU・メモリ使用率の応答データ。f64は小数を扱う型で、値の単位はパーセント。
+// 監視値を取得できない場合に、理由をJSONで返す。
 #[derive(Serialize)]
-struct Metrics {
-    cpu_percent: f64,
-    memory_percent: f64,
+struct MetricsErrorResponse {
+    error: String,
 }
 
 /// HTTPメソッド・URLのパスと、呼び出す関数の対応を登録したRouterを返す。
-/// 引数は不要で、本番のサーバーとテストの両方から利用する。
+/// 引数でcgroup読み取り状態を受け取り、本番のサーバーとテストの両方から利用する。
 /// get(health)は「GETでアクセスされたらhealth関数を呼ぶ」という登録であり、
 /// この関数の中でhealthを実行するわけではない。
-fn app() -> Router {
+fn app(metrics: Arc<cgroup::CgroupMetrics>) -> Router {
     Router::new()
         .route("/", get(index))
         .route("/index.html", get(index))
         .route("/style.css", get(stylesheet))
         .route("/app.js", get(javascript))
         .route("/api/health", get(health))
-        .route("/api/metrics", get(metrics))
+        .route("/api/metrics", get(metrics_handler))
+        .with_state(metrics)
 }
 
 /// GET /と/index.htmlへ監視画面を返す。引数はなく、HtmlがHTML用ヘッダーを設定する。
@@ -63,14 +71,18 @@ async fn health() -> Json<Health> {
     Json(Health { status: "ok" })
 }
 
-/// GET /api/metricsを受け付け、CPU・メモリ使用率をJSON応答用のデータとして返す。
-/// 引数は不要で、戻り値は`Json<Metrics>`。現在は固定のダミー値を使用する。
-/// 実測値の取得を導入するときは、このデータを組み立てる部分を取得処理に置き換える。
-async fn metrics() -> Json<Metrics> {
-    // MVPでは実測値ではなく固定のダミー値を返す。
-    Json(Metrics {
-        cpu_percent: 42.5,
-        memory_percent: 61.2,
+/// GET /api/metricsでcgroup v2から取得したCPU・メモリ使用率を返す。
+/// cgroupが読めない場合やCPUの初回測定中は503とエラー理由を返す。
+async fn metrics_handler(
+    State(metrics): State<Arc<cgroup::CgroupMetrics>>,
+) -> Result<Json<cgroup::Metrics>, (StatusCode, Json<MetricsErrorResponse>)> {
+    metrics.read().map(Json).map_err(|error| {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(MetricsErrorResponse {
+                error: error.to_string(),
+            }),
+        )
     })
 }
 
@@ -84,7 +96,7 @@ async fn main() -> std::io::Result<()> {
     let listener = TcpListener::bind(constants::SERVER_ADDRESS).await?;
     println!("Monitoring dashboard listening on http://localhost:8080");
     // app()のルーティングに従ってリクエストを処理し、サーバーの実行結果を返す。
-    axum::serve(listener, app()).await
+    axum::serve(listener, app(Arc::new(cgroup::CgroupMetrics::default()))).await
 }
 
 // このモジュールはcargo testでのビルド時だけ有効になり、通常の実行には含まれない。
@@ -93,19 +105,33 @@ mod tests {
     use super::*;
     use std::io::{Read, Write};
     use std::net::TcpStream;
-    use std::time::Duration;
+    use std::{
+        fs,
+        path::{Path, PathBuf},
+        time::{Duration, SystemTime, UNIX_EPOCH},
+    };
 
     /// テスト用サーバーへHTTPリクエストを1回送り、ステータス行・ヘッダー・本文を返す。
     /// methodは"GET"などのメソッド、pathは"/api/health"などのパスを指定する。
     /// &strは文字列を借りて参照する型で、Stringはこの関数が生成して返す文字列の型。
     /// サーバーは通信完了後に停止する。unwrap()は失敗時にテストを失敗させるために使う。
     async fn request(method: &str, path: &str) -> String {
+        request_with_app(
+            app(Arc::new(cgroup::CgroupMetrics::default())),
+            method,
+            path,
+        )
+        .await
+    }
+
+    /// 指定したRouterへHTTPリクエストを1回送り、応答全体を文字列で返す。
+    async fn request_with_app(app: Router, method: &str, path: &str) -> String {
         // ポート0を指定するとOSが空きポートを割り当て、他のテストやアプリと競合しない。
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         // spawnでサーバーを別の非同期タスクとして動かす。
         // moveは、listenerの所有権をこのタスクへ移し、タスク内で使えるようにする。
-        let server = tokio::spawn(async move { axum::serve(listener, app()).await });
+        let server = tokio::spawn(async move { axum::serve(listener, app).await });
         let request = format!(
             "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
         );
@@ -155,14 +181,65 @@ mod tests {
         assert_json_response(&request("GET", "/api/health").await, r#"{"status":"ok"}"#);
     }
 
-    /// 監視APIがHTTP 200と、仕様どおりのダミー使用率をJSONで返すことを検証する。
-    /// 引数・戻り値は不要。期待値を明記して、返却値の誤変更を検出する。
+    /// cgroup v2の試験用ファイルからCPU・メモリ実測値をJSONで返すことを検証する。
     #[tokio::test]
-    async fn metrics_returns_dummy_percentages_json() {
-        assert_json_response(
-            &request("GET", "/api/metrics").await,
-            r#"{"cpu_percent":42.5,"memory_percent":61.2}"#,
-        );
+    async fn metrics_returns_measured_percentages_after_cpu_warmup() {
+        let root = test_cgroup_root();
+        write_test_cgroup(&root, "512\n", "1024\n", "usage_usec 100000\n");
+        let app = app(Arc::new(cgroup::CgroupMetrics::new(&root)));
+
+        // 初回はCPUの累積値と時刻を保存するだけなので、測定中の503を返す。
+        let warming = request_with_app(app.clone(), "GET", "/api/metrics").await;
+        assert!(warming.starts_with("HTTP/1.1 503 Service Unavailable\r\n"));
+
+        std::thread::sleep(Duration::from_millis(10));
+        fs::write(root.join("cpu.stat"), "usage_usec 105000\n").unwrap();
+        let response = request_with_app(app, "GET", "/api/metrics").await;
+        let (headers, body) = response.split_once("\r\n\r\n").unwrap();
+        assert!(headers.starts_with("HTTP/1.1 200 OK\r\n"), "{headers}");
+        assert!(body.starts_with(r#"{"cpu_percent":"#), "{body}");
+        assert!(body.ends_with(",\"memory_percent\":50.0}"), "{body}");
+        let cpu_percent = body
+            .trim_start_matches(r#"{"cpu_percent":"#)
+            .split_once(',')
+            .unwrap()
+            .0
+            .parse::<f64>()
+            .unwrap();
+        assert!(cpu_percent > 0.0);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// memory.maxが無制限なら、誤解を招く割合を作らず503と理由を返す。
+    #[tokio::test]
+    async fn metrics_returns_service_unavailable_when_memory_limit_is_unlimited() {
+        let root = test_cgroup_root();
+        write_test_cgroup(&root, "512\n", "max\n", "usage_usec 100000\n");
+        let app = app(Arc::new(cgroup::CgroupMetrics::new(&root)));
+        let response = request_with_app(app, "GET", "/api/metrics").await;
+        assert!(response.starts_with("HTTP/1.1 503 Service Unavailable\r\n"));
+        assert!(response.contains("memory.maxが無制限"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// 各テスト専用の一時ディレクトリを返し、実際のcgroupファイルを変更しない。
+    fn test_cgroup_root() -> PathBuf {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("team-b-cgroup-{}-{unique}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    /// 試験用のcgroup v2ファイルを作る。
+    fn write_test_cgroup(root: &Path, memory_current: &str, memory_max: &str, cpu_stat: &str) {
+        fs::write(root.join("cgroup.controllers"), "cpu memory\n").unwrap();
+        fs::write(root.join("memory.current"), memory_current).unwrap();
+        fs::write(root.join("memory.max"), memory_max).unwrap();
+        fs::write(root.join("cpu.stat"), cpu_stat).unwrap();
     }
 
     /// 未登録のURLへGETすると404 Not Foundになることを検証する。
