@@ -22,6 +22,7 @@
 | [Issue #3：Axumによるダミー監視API](issues/issue-3-monitoring-api.md) | API実装、承認済み依存の導入と固定、HTTPテスト、検証結果、レビュー事項 |
 | [Issue #4：サーバー監視ダッシュボード](issues/issue-4-dashboard.md) | 監視画面、静的資産の埋め込み配信、自動更新・エラー復帰、検証結果、レビュー事項 |
 | [Issue #5：DockerfileとCompose](issues/issue-5-docker.md) | マルチステージビルド、ポート公開、起動・停止手順、検証結果、レビュー事項 |
+| [Issue #6：GitHub Actionsで自動テストとDockerビルド](issues/issue-6-ci.md) | CIの起動条件、Rust検証、Dockerビルド、CI失敗と修正の学習記録 |
 
 ## その他のドキュメント
 
