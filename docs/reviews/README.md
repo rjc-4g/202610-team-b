@@ -9,6 +9,7 @@ PRごとに`pr-<PR番号>.md`を作成し、レビューの結果と確認手順
 | [#12：サーバー監視ダッシュボードを実装](https://github.com/rjc-4g/202610-team-b/pull/12) | [#4](https://github.com/rjc-4g/202610-team-b/issues/4) | [PR #12のレビュー記録](pr-12.md) |
 | [#13：DockerfileとComposeで起動可能にする](https://github.com/rjc-4g/202610-team-b/pull/13) | [#5](https://github.com/rjc-4g/202610-team-b/issues/5) | [PR #13のレビュー記録](pr-13.md) |
 | [#14：GitHub Actionsで自動テストとDockerビルド](https://github.com/rjc-4g/202610-team-b/pull/14) | [#6](https://github.com/rjc-4g/202610-team-b/issues/6) | [PR #14のレビュー記録](pr-14.md) |
+| [#15：cgroup v2からコンテナ実測値を取得](https://github.com/rjc-4g/202610-team-b/pull/15) | [#7](https://github.com/rjc-4g/202610-team-b/issues/7) | [PR #15のレビュー記録](pr-15.md) |
 
 ## 記録する内容
 
