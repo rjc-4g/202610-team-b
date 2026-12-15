@@ -15,9 +15,13 @@ const errorMessage = document.querySelector("#error");
 let requestInProgress = false;
 let hasSuccessfulUpdate = false;
 
-// 引数の値がMVPの使用率（有限の数値、0〜100%）として有効かを返す。
-// nullや数値の文字列を受け入れず、API異常を0%などとして表示しない。
-function isPercentage(value) {
+// CPU使用率は1 CPUコアを100%とするため、複数コア利用時の100%超過を許可する。
+function isCpuPercentage(value) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+// メモリ使用率は有限上限に対する割合なので、0〜100%の値だけを受け入れる。
+function isMemoryPercentage(value) {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100;
 }
 
@@ -33,16 +37,27 @@ async function refreshMetrics() {
   try {
     // 相対URLで同じサーバーへ問い合わせるため、Dockerでも接続先の変更は不要。
     const response = await fetch(METRICS_URL, { signal: controller.signal, cache: "no-store" });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    if (!response.ok) {
+      // サーバーが返す理由（例: memory.maxが無制限）を画面のエラーにも表示する。
+      let detail = `HTTP ${response.status}`;
+      try {
+        const errorResponse = await response.json();
+        if (typeof errorResponse?.error === "string") detail = errorResponse.error;
+      } catch {
+        // JSONではないHTTPエラーでは、ステータス番号を理由として使う。
+      }
+      throw new Error(`API_ERROR:${detail}`);
+    }
     const metrics = await response.json();
-    if (!metrics || !isPercentage(metrics.cpu_percent) || !isPercentage(metrics.memory_percent)) {
+    if (!metrics || !isCpuPercentage(metrics.cpu_percent) || !isMemoryPercentage(metrics.memory_percent)) {
       throw new Error("監視APIの応答形式が不正です");
     }
 
     // 両方の値を検証してからまとめて更新し、不正な応答で一部だけ変わることを防ぐ。
     cpu.textContent = `${metrics.cpu_percent.toFixed(1)}%`;
     memory.textContent = `${metrics.memory_percent.toFixed(1)}%`;
-    cpuMeter.value = metrics.cpu_percent;
+    // バーは100%で止めるが、数値とアクセシビリティ表示には実測値をそのまま出す。
+    cpuMeter.value = Math.min(metrics.cpu_percent, 100);
     memoryMeter.value = metrics.memory_percent;
     cpuMeter.setAttribute("aria-valuetext", cpu.textContent);
     memoryMeter.setAttribute("aria-valuetext", memory.textContent);
@@ -57,7 +72,11 @@ async function refreshMetrics() {
   } catch (error) {
     status.textContent = "接続エラー";
     status.dataset.state = "error";
-    const detail = error.name === "AbortError" ? "応答がタイムアウトしました。" : "監視データを取得できませんでした。";
+    const detail = error.name === "AbortError"
+      ? "応答がタイムアウトしました。"
+      : error.message.startsWith("API_ERROR:")
+        ? `${error.message.slice("API_ERROR:".length)}。`
+        : "監視データを取得できませんでした。";
     const previous = hasSuccessfulUpdate ? "表示値と最終更新日時は前回取得時のものです。" : "監視値はまだ取得できていません。";
     errorMessage.textContent = `${detail}${previous}5秒ごとに再接続します。`;
     errorMessage.hidden = false;

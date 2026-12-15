@@ -14,9 +14,9 @@
         <div>
           <p class="eyebrow">SERVER MONITOR</p>
           <h1>サーバー監視ダッシュボード</h1>
-          <p class="description">CPU・メモリの使用率を、ひとつの画面で。</p>
+          <p class="description">このコンテナのCPU・メモリ使用率を表示します。</p>
         </div>
-        <span class="mode-badge">ダミーデータ</span>
+        <span class="mode-badge">コンテナ実測値</span>
       </header>
 
       <section class="connection" aria-label="更新状況">
@@ -35,7 +35,7 @@
           <h2>CPU使用率</h2>
           <p id="cpu" class="metric-value">—</p>
           <progress id="cpu-meter" max="100" value="0" aria-label="CPU使用率" aria-valuetext="未取得"></progress>
-          <p class="metric-note">CPUの使用割合</p>
+          <p class="metric-note">1 CPUコアを100%とします。複数コアを使うと100%を超える場合があります。</p>
         </article>
         <article class="metric-card memory">
           <p class="metric-label">MEMORY</p>
@@ -47,8 +47,8 @@
       </section>
 
       <footer>
-        <strong>この画面はMVPの動作確認用です。</strong>
-        <p>表示される値は固定のダミー値です。実際のサーバーやホストPCの使用率ではありません。</p>
+        <strong>この画面はコンテナのcgroup v2を監視します。</strong>
+        <p>表示値はホストPC全体ではなく、このコンテナ自身の使用率です。</p>
       </footer>
     </main>
   </body>
