@@ -33,16 +33,17 @@ Pull Requestと`main`へのpushをきっかけに、Rustの整形・静的解析
 
 ## GitHub Actionsでの確認と学習記録
 
-GitHub Actionsの実行には、このブランチをpushし、`main`向けPull Requestを作成する必要がある。開発ルールに従い、pushとPull Request作成はユーザーから明示的な依頼があるまで行わない。
+Pull Request [#14](https://github.com/rjc-4g/202610-team-b/pull/14)を作成した。GitHub Actionsの初回実行は全ステップ成功した。
 
-Issueの完了条件にある「CIの失敗と修正の履歴」は、GitHub上で実際の失敗・修正後の成功を確認してから記録する。失敗を意図的に起こす場合は、その時点で対象PRと失敗させる内容を明示し、修正コミットで正常化する。現時点ではGitHub Actionsの実行、意図的な失敗、修正後の再実行は未実施である。
+Issueの完了条件にある「CIの失敗と修正の履歴」はまだ記録していない。意図的に失敗させる変更を同じPRに加え、失敗を確認した後に修正して再実行する必要がある。現時点ではこの失敗・修正体験は未実施である。
 
 ## 未完了事項
 
-- push後、PRでfmt・Clippy・test・Docker buildの結果を確認する。
+- PRでfmt・Clippy・test・Docker buildの結果を確認する（初回実行は成功済み）。
 - CIの失敗を安全に体験し、その原因、修正、再実行結果を記録する。
 - PR作成・レビュー・マージは別途行う。
 
 ### 実行記録
 
-- 2026-12-15：ローカルのRust検証とDockerイメージビルドは成功した。GitHub Actions上のworkflow実行結果はまだない。
+- 2026-12-15：PR #14のGitHub Actions初回実行（[run #49440962924](https://github.com/rjc-4g/202610-team-b/actions/runs/49440962924)）は成功。fmt、Clippy、Rustテスト、Dockerビルドの全stepが成功した。
+- 2026-12-15：CIの意図的な失敗、修正コミット、修正後の再実行は未実施。
