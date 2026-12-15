@@ -4,6 +4,18 @@ Rust + Axum + HTML/JavaScript + Docker Composeで開発するサーバー監視�
 CPU・メモリの値はcgroup v2から読み取る、このアプリを動かしているコンテナ自身の実測値です。ホストPC全体の使用率ではありません。
 Docker Composeでビルド・起動できます。Composeで利用する場合、ホストへのRust・Node.jsのインストールは不要です。
 
+## 構成
+
+ブラウザは5秒ごとにAxumの監視APIを呼び出し、Axumはこのアプリ自身のコンテナにあるcgroup v2ファイルからCPU・メモリ使用率を計算します。`/api/health`はサーバーの応答確認用です。
+
+```mermaid
+flowchart LR
+  Browser[ブラウザ] -->|5秒ごと GET /api/metrics| Axum[Rust Axum]
+  Browser -->|手動でGET /api/health| Axum
+  Axum -->|読み取り| Cgroup[監視アプリ自身のコンテナのcgroup v2]
+  Compose[Docker Compose] --> Axum
+```
+
 ## 開発環境
 
 - Rust / Cargo（ホストで直接実行・テストする場合。[rustup公式サイト](https://rust-lang.org/tools/install/)からrustupを導入し、`rust-toolchain.toml`に記録された固定版を使用）
@@ -46,7 +58,7 @@ docker compose up --build
 
 Composeには`memory.max`を有限にするため`512MiB`のメモリ上限を設定しています。これは学習・動作確認用の余裕を持った仮設定で、計測に基づく本番向け推奨値ではありません。用途に合わせて変更してください。CPUは1コアを100%とする基準のため、複数コアを使うと100%を超える場合があります。
 
-CPUは累積値の差分から計算するため、起動直後の最初の取得は測定中としてHTTP 503になります。次の自動更新（5秒後）から表示されます。cgroup v2が使えない、必要なファイルを読めない、または`memory.max`が`max`（無制限）の場合も、計算できない理由とHTTP 503を返します。
+CPUは累積値の差分から計算します。アプリ起動後、最初の`/api/metrics`呼び出しは比較用の基準値を記録するためHTTP 503を返し、次の呼び出しから値を返します。この基準値はアプリ全体で共有するため、別のブラウザやAPIクライアントが先に呼び出すと、画面を開いた時点ですでに値が表示される場合があります。cgroup v2が使えない、必要なファイルを読めない、または`memory.max`が`max`（無制限）の場合も、計算できない理由とHTTP 503を返します。
 
 バックグラウンドで起動する場合は、代わりに以下を実行します。
 
@@ -104,8 +116,8 @@ curl --fail-with-body -i http://localhost:8080/api/metrics
 
 ```sh
 cargo test --locked
-cargo fmt --check
-cargo clippy --locked -- -D warnings
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets -- -D warnings
 ```
 
 `cargo test`はcgroup値の解析・計算・例外、メトリクスAPI、ヘルスチェック、画面と静的資産の配信、404・405応答を検証します。HTTPテストはOSが自動割り当てするポートを使用するため、起動済みアプリとも併用できます。
@@ -122,7 +134,7 @@ node --test tests/dashboard.test.cjs
 画面の手動確認は、サーバー起動後に以下を実施してください。
 
 1. `http://localhost:8080`でコンテナ実測値、接続済み、コンテナ監視の説明を確認する。
-2. 起動直後の測定中表示から、5秒後に実測値へ切り替わることを確認する。
+2. まだ他のクライアントがAPIを呼んでいない場合、測定中の503表示から次の取得で実測値に切り替わることを確認する。他のクライアントが先に呼んでいれば、最初から値が表示されます。
 3. ページを開いたままサーバーを停止し、接続エラーと前回値である旨の表示を確認する。
 4. サーバーを再起動し、再読み込みなしで接続済みに戻ることを確認する。
 5. ブラウザ幅を狭め、カードが縦に並び、横にはみ出さないことを確認する。
@@ -147,7 +159,7 @@ docker run --rm --name monitoring-api --publish 127.0.0.1:8080:8080 --memory 512
 テスト・フォーマット確認・静的解析は以下で実行します。
 
 ```powershell
-docker run --rm --mount "type=bind,source=$($PWD.Path),target=/app,readonly" --workdir /app --env CARGO_TARGET_DIR=/tmp/target rust@sha256:7e9eb23ac694dda816c76933ab63b2703e6becbf3b10da90970124656788d47b sh -c 'cargo test --locked && cargo fmt --check && cargo clippy --locked -- -D warnings'
+docker run --rm --mount "type=bind,source=$($PWD.Path),target=/app,readonly" --workdir /app --env CARGO_TARGET_DIR=/tmp/target rust@sha256:7e9eb23ac694dda816c76933ab63b2703e6becbf3b10da90970124656788d47b sh -c 'cargo test --locked && cargo fmt --all -- --check && cargo clippy --locked --all-targets -- -D warnings'
 ```
 
 Rust公式イメージは`latest`から取得して確認したdigestで固定しています。
@@ -163,6 +175,7 @@ Rust公式イメージは`latest`から取得して確認したdigestで固定�
 │   └── workflows/  # GitHub ActionsのCI設定
 ├── docs/           # 設計・作業手順・レビュー・成果発表のドキュメント
 ├── src/
+│   ├── cgroup.rs   # cgroup v2の読み取りと使用率計算
 │   ├── constants.rs # 待ち受け設定と埋め込み配信資産
 │   └── main.rs     # 画面・監視APIのエントリーポイントとHTTPテスト
 ├── static/         # HTML・CSS・JavaScript（ビルド時に埋め込み）
