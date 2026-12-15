@@ -33,17 +33,32 @@ Pull Requestと`main`へのpushをきっかけに、Rustの整形・静的解析
 
 ## GitHub Actionsでの確認と学習記録
 
-Pull Request [#14](https://github.com/rjc-4g/202610-team-b/pull/14)を作成した。GitHub Actionsの初回実行は全ステップ成功した。
+Pull Request [#14](https://github.com/rjc-4g/202610-team-b/pull/14)でGitHub Actionsの実行を確認した。
 
-Issueの完了条件にある「CIの失敗と修正の履歴」はまだ記録していない。意図的に失敗させる変更を同じPRに加え、失敗を確認した後に修正して再実行する必要がある。現時点ではこの失敗・修正体験は未実施である。
+### 意図的な失敗と修正
+
+CIの流れを確認するため、PRブランチに一時的なステップを追加し、全検証の最後に`exit 1`を実行した。この変更はアプリのコードや通常の検証コマンドを変えず、失敗を起こす場所を明確にした練習用のもの。
+
+| 項目 | 結果 |
+| --- | --- |
+| 失敗させた工程 | `CI失敗の練習（一時的）`。fmt、Clippy、Rustテスト、Dockerビルドの後に実行 |
+| 失敗実行 | [Actions run #49442275304](https://github.com/rjc-4g/202610-team-b/actions/runs/49442275304) |
+| 失敗の原因 | 練習用ステップに書いた`exit 1`が終了コード1を返した。ログに`Process completed with exit code 1`と表示された |
+| それ以前の検証 | fmt、Clippy、Rustテスト、Dockerビルドはすべて成功。アプリの不具合ではなく、意図した最終ステップだけが失敗 |
+| 修正 | コミット[`e70f7fc`](https://github.com/rjc-4g/202610-team-b/commit/e70f7fc211397897a4a1deaacacf4d43295b3d0b)で練習用ステップを削除 |
+| 修正後の再実行 | [Actions run #49442903891](https://github.com/rjc-4g/202610-team-b/actions/runs/49442903891)。全ステップ成功 |
+
+### 学んだこと
+
+PRのChecksから失敗した実行を開くと、失敗したstep名、実行コマンド、終了コードを確認できる。今回のログでは、それ以前の検査が成功し、最後に追加した`exit 1`だけが失敗していたため、失敗箇所と原因を切り分けられた。修正コミットをpushすると同じPRでCIが再実行され、全stepが成功してPRのチェックが緑に戻ることを確認した。
 
 ## 未完了事項
 
-- PRでfmt・Clippy・test・Docker buildの結果を確認する（初回実行は成功済み）。
-- CIの失敗を安全に体験し、その原因、修正、再実行結果を記録する。
-- PR作成・レビュー・マージは別途行う。
+- PRのレビューとマージは別途行う。
 
 ### 実行記録
 
 - 2026-12-15：PR #14のGitHub Actions初回実行（[run #49440962924](https://github.com/rjc-4g/202610-team-b/actions/runs/49440962924)）は成功。fmt、Clippy、Rustテスト、Dockerビルドの全stepが成功した。
-- 2026-12-15：CIの意図的な失敗、修正コミット、修正後の再実行は未実施。
+- 2026-12-15：作業記録更新後の実行（[run #49441331784](https://github.com/rjc-4g/202610-team-b/actions/runs/49441331784)）も全step成功。
+- 2026-12-15：[run #49442275304](https://github.com/rjc-4g/202610-team-b/actions/runs/49442275304)で練習用`exit 1`により意図的に失敗させ、ログを確認。
+- 2026-12-15：コミット`e70f7fc`で練習用stepを削除。[run #49442903891](https://github.com/rjc-4g/202610-team-b/actions/runs/49442903891)で修正後の成功を確認。
